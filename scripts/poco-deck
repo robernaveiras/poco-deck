@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PORT="${POCO_DECK_PORT:-7777}"
+BASE="http://127.0.0.1:${PORT}"
+
+cmd="${1:-status}"
+
+case "$cmd" in
+  gpus|gpu|strata|llm|sessions|sesiones|ia|usage|uso|quota|cuota|next|prev)
+    curl -fsS -X POST "${BASE}/api/view/${cmd}"
+    echo ""
+    ;;
+  status|view)
+    curl -fsS "${BASE}/api/view"
+    echo ""
+    ;;
+  alert|test-alert)
+    curl -fsS -X POST "${BASE}/api/alerts/test"
+    echo ""
+    ;;
+  refresh|refresh-usage)
+    curl -fsS -X POST "${BASE}/api/usage/refresh"
+    echo ""
+    ;;
+  -h|--help|help)
+    cat <<'EOF'
+Uso: poco-deck <comando>
+
+Pantallas (cambia la vista en el Poco F3 al instante):
+  gpus       Métricas de las GPUs RTX
+  strata     Telemetría del servidor LLM Strata
+  sessions   Sesiones activas de Antigravity y Hermes (alias: ia, sesiones)
+  usage      Límites de sesión/semanal y uso IA (alias: uso, cuota)
+  next       Siguiente pantalla
+  prev       Pantalla anterior
+
+Otros:
+  status     Muestra la pantalla activa actual
+  refresh    Refresca las cuotas de Antigravity al instante
+  alert      Dispara una alerta de prueba en el Poco F3
+EOF
+    ;;
+  *)
+    echo "Comando desconocido: $cmd (usa 'poco-deck --help')" >&2
+    exit 1
+    ;;
+esac

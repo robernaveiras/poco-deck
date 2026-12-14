@@ -1,0 +1,17 @@
+{
+  "name": "Poco Deck · Telemetry Cockpit",
+  "short_name": "Poco Deck",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#050b08",
+  "theme_color": "#050b08",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
