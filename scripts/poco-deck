@@ -5,22 +5,33 @@ PORT="${POCO_DECK_PORT:-7777}"
 BASE="http://127.0.0.1:${PORT}"
 
 cmd="${1:-status}"
+arg="${2:-}"
 
 case "$cmd" in
-  gpus|gpu|strata|llm|sessions|sesiones|ia|usage|uso|quota|cuota|next|prev)
+  desk|home|clima|weather|calendar|calendario|gpus|gpu|strata|llm|sys|system|sistema|pc|sessions|sesiones|ia|usage|uso|quota|cuota|hn|news|hackernews|next|prev)
     curl -fsS -X POST "${BASE}/api/view/${cmd}"
+    echo ""
+    ;;
+  auto)
+    case "$arg" in
+      on|1|true)   body='{"enabled":true}' ;;
+      off|0|false) body='{"enabled":false}' ;;
+      ""|toggle)   body='{"enabled":null}' ;;
+      *) echo "Uso: poco-deck auto [on|off|toggle]" >&2; exit 1 ;;
+    esac
+    curl -fsS -X POST "${BASE}/api/auto" -H "Content-Type: application/json" -d "$body"
     echo ""
     ;;
   status|view)
     curl -fsS "${BASE}/api/view"
     echo ""
     ;;
-  alert|test-alert)
-    curl -fsS -X POST "${BASE}/api/alerts/test"
-    echo ""
-    ;;
   refresh|refresh-usage)
     curl -fsS -X POST "${BASE}/api/usage/refresh"
+    echo ""
+    ;;
+  alert|test-alert)
+    curl -fsS -X POST "${BASE}/api/alerts/test"
     echo ""
     ;;
   -h|--help|help)
@@ -28,17 +39,21 @@ case "$cmd" in
 Uso: poco-deck <comando>
 
 Pantallas (cambia la vista en el Poco F3 al instante):
+  desk       Reloj, Clima (Gijón), Calendario y estado general
   gpus       Métricas de las GPUs RTX
   strata     Telemetría del servidor LLM Strata
+  sys        CPU, RAM, red y discos NVMe del PC (alias: system, pc)
   sessions   Sesiones activas de Antigravity y Hermes (alias: ia, sesiones)
   usage      Límites de sesión/semanal y uso IA (alias: uso, cuota)
+  hn         Feed de Hacker News (alias: news)
   next       Siguiente pantalla
   prev       Pantalla anterior
 
-Otros:
-  status     Muestra la pantalla activa actual
-  refresh    Refresca las cuotas de Antigravity al instante
-  alert      Dispara una alerta de prueba en el Poco F3
+Automatización y utilidades:
+  auto [on|off|toggle]  Activa/desactiva cambio automático de pantalla por contexto
+  refresh               Refresca las cuotas de Antigravity al instante
+  status                Muestra la pantalla activa y estado de auto-switch
+  alert                 Dispara una alerta de prueba en el Poco F3
 EOF
     ;;
   *)

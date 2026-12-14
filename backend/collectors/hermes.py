@@ -48,15 +48,18 @@ class HermesCollector:
         live_steps = live_raw.get("steps") if (live_fresh and isinstance(live_raw.get("steps"), dict)) else {}
 
         gateway_platforms = gateway_raw.get("platforms") if isinstance(gateway_raw.get("platforms"), dict) else {}
-        gateway_needs_attention = any(
-            isinstance(p, dict) and bool(p.get("needs_attention"))
-            for p in gateway_platforms.values()
-        )
+        gateway_attention_reasons = [
+            f"{name}: {info.get('error_message') or info.get('state') or 'requiere atención'}"
+            for name, info in gateway_platforms.items()
+            if isinstance(info, dict) and bool(info.get("needs_attention"))
+        ]
+        gateway_needs_attention = bool(gateway_attention_reasons)
         gateway_info = {
             "state": gateway_raw.get("gateway_state") or "unknown",
             "active_agents": int(gateway_raw.get("active_agents") or 0),
             "active_work": gateway_raw.get("active_work"),
             "needs_attention": gateway_needs_attention,
+            "attention_reason": "; ".join(gateway_attention_reasons)[:160] if gateway_attention_reasons else None,
             "platforms": {
                 name: {
                     "state": info.get("state"),
@@ -133,6 +136,21 @@ class HermesCollector:
                     reason_tok = int(row["reasoning_tokens"] or 0)
                     cost = row["actual_cost_usd"] if row["actual_cost_usd"] is not None else row["estimated_cost_usd"]
 
+                    attention_reason: str | None = None
+                    if status == "attention":
+                        attention_reason = str(row["handoff_error"]).strip()[:140]
+                        if not attention_reason:
+                            try:
+                                mrow = conn.execute(
+                                    "SELECT content, tool_name FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+                                    (sid,),
+                                ).fetchone()
+                                if mrow and mrow["content"]:
+                                    first = next((ln.strip() for ln in str(mrow["content"]).splitlines() if ln.strip()), "")
+                                    attention_reason = first[:140] or None
+                            except sqlite3.Error:
+                                pass
+
                     sessions.append(
                         {
                             "id": f"hermes:{sid}",
@@ -140,6 +158,7 @@ class HermesCollector:
                             "provider": "hermes",
                             "title": (row["title"] or row["display_name"] or sid[:16]).strip(),
                             "status": status,
+                            "attention_reason": attention_reason,
                             "phase": live_phase,
                             "tool": live_tool,
                             "source": row["source"] or "local",

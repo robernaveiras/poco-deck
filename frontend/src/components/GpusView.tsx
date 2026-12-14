@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import type { GpuHistoryPoint, TelemetrySnapshot } from "../types";
+import { useHistoryWindow } from "../hooks/useHistoryWindow";
+import type { GpuHistoryPoint, HistoryWindow, TelemetrySnapshot } from "../types";
 import { fmtGb } from "../utils";
 import { Sparkline } from "./Sparkline";
 
@@ -18,6 +19,8 @@ function tempColor(temp: number): string {
 
 export const GpusView: React.FC<GpusViewProps> = ({ snapshot, gpuHistory }) => {
   const [metric, setMetric] = useState<MetricKey>("util");
+  const [windowKey, setWindowKey] = useState<HistoryWindow>("10m");
+  const persistent = useHistoryWindow(windowKey);
   const gpuRoles = snapshot.strata.topology.gpu_roles ?? {};
   const totals = snapshot.gpu.totals;
 
@@ -44,23 +47,40 @@ export const GpusView: React.FC<GpusViewProps> = ({ snapshot, gpuHistory }) => {
           </span>
         </div>
 
-        <div className="pill-group">
-          {(["util", "mem_pct", "temp_c", "power_w"] as MetricKey[]).map((m) => (
-            <button
-              key={m}
-              type="button"
-              className={`pill-btn ${metric === m ? "active" : ""}`}
-              onClick={() => setMetric(m)}
-            >
-              {metricConfig[m].label}
-            </button>
-          ))}
+        <div className="header-stats">
+          <div className="pill-group">
+            {(["10m", "1h", "24h"] as HistoryWindow[]).map((w) => (
+              <button
+                key={w}
+                type="button"
+                className={`pill-btn ${windowKey === w ? "active" : ""}`}
+                onClick={() => setWindowKey(w)}
+              >
+                {w.toUpperCase()}
+              </button>
+            ))}
+          </div>
+          <div className="pill-group">
+            {(["util", "mem_pct", "temp_c", "power_w"] as MetricKey[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`pill-btn ${metric === m ? "active" : ""}`}
+                onClick={() => setMetric(m)}
+              >
+                {metricConfig[m].label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       <div className="gpus-two-col">
         {snapshot.gpu.gpus.map((gpu) => {
-          const pts = (gpuHistory[String(gpu.index)] ?? []).slice(-180);
+          const pts =
+            windowKey === "10m"
+              ? (gpuHistory[String(gpu.index)] ?? []).slice(-180)
+              : (persistent?.gpu[String(gpu.index)] ?? []);
           const series = pts.map((p) => p[metric]);
           const role = gpuRoles[String(gpu.index)];
           const topProc = gpu.processes[0];

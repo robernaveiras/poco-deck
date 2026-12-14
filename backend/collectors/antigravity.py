@@ -97,14 +97,49 @@ def _empty_usage() -> dict[str, Any]:
     }
 
 
+def _summarize_attention_entry(entry: dict[str, Any]) -> str | None:
+    """Extract a concise human-readable reason why an Antigravity turn awaits user input."""
+    tool_calls = entry.get("tool_calls")
+    if isinstance(tool_calls, list) and tool_calls:
+        for tc in reversed(tool_calls):
+            if not isinstance(tc, dict):
+                continue
+            name = str(tc.get("name") or "")
+            args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+            if name == "ask_question":
+                qs = args.get("questions")
+                if isinstance(qs, list) and qs and isinstance(qs[0], dict) and qs[0].get("question"):
+                    return f"Pregunta: {str(qs[0]['question']).strip()}"[:140]
+                return "Esperando respuesta a pregunta"
+            if name == "run_command":
+                summary = str(args.get("toolSummary") or args.get("CommandLine") or "").strip().strip('"')
+                if summary:
+                    return f"Permiso comando: {summary}"[:140]
+                return "Permiso requerido para ejecutar comando"
+            if name:
+                return f"Esperando confirmación ({name})"[:140]
+
+    content = entry.get("content") or entry.get("text")
+    if isinstance(content, str) and content.strip():
+        lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+        if lines:
+            # Prefer a line with a question mark if present near the end
+            for ln in reversed(lines[-4:]):
+                if "?" in ln or "¿" in ln:
+                    return ln[:140]
+            return lines[-1][:140]
+    return None
+
+
 def parse_transcript_usage(path: Path) -> dict[str, Any]:
-    """Parse a single Antigravity transcript.jsonl for token and model usage."""
+    """Parse a single Antigravity transcript.jsonl for token, model, and attention reason."""
     input_tok = 0
     output_tok = 0
     cache_read_tok = 0
     api_calls = 0
     tool_calls = 0
     last_model: str | None = None
+    last_attention_reason: str | None = None
     turns: list[dict[str, Any]] = []
 
     try:
@@ -128,6 +163,10 @@ def parse_transcript_usage(path: Path) -> dict[str, Any]:
 
                 if model:
                     last_model = model
+                reason = _summarize_attention_entry(entry)
+                if reason:
+                    last_attention_reason = reason
+
                 input_tok += in_t
                 output_tok += out_t
                 cache_read_tok += cr_t
@@ -150,6 +189,7 @@ def parse_transcript_usage(path: Path) -> dict[str, Any]:
         "model": last_model,
         "api_calls": api_calls,
         "tool_calls": tool_calls,
+        "last_reason": last_attention_reason,
         "tokens": {
             "input": input_tok,
             "output": output_tok,
@@ -411,6 +451,12 @@ class AntigravityCollector:
                     model_name = (t_stats["model"] if t_stats and t_stats["model"] else None) or row["agent_name"] or "Antigravity"
 
                     title = (row["title"] or "").strip() or _clean_preview(row["preview"], cid)
+                    attention_reason: str | None = None
+                    if status == "attention":
+                        attention_reason = (
+                            (t_stats.get("last_reason") if t_stats else None)
+                            or _clean_preview(row["preview"], cid)
+                        )
                     sessions.append(
                         {
                             "id": f"antigravity:{cid}",
@@ -420,6 +466,7 @@ class AntigravityCollector:
                             "preview": (row["preview"] or "").strip()[:160] or None,
                             "status": status,
                             "raw_status": row["status"],
+                            "attention_reason": attention_reason,
                             "phase": "waiting_input" if status == "attention" else ("running" if status == "running" else None),
                             "tool": None,
                             "source": _friendly_source(row["source"]),

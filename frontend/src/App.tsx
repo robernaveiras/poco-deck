@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertBanner, AlertDrawer } from "./components/AlertBanner";
+import { DeskView } from "./components/DeskView";
 import { GpusView } from "./components/GpusView";
+import { HackerNewsView } from "./components/HackerNewsView";
 import { SessionsView } from "./components/SessionsView";
 import { StrataView } from "./components/StrataView";
+import { SystemView } from "./components/SystemView";
 import { TopBar } from "./components/TopBar";
 import { UsageView } from "./components/UsageView";
 import { useAlertSound } from "./hooks/useAlertSound";
@@ -10,7 +13,7 @@ import { useTelemetry } from "./hooks/useTelemetry";
 import { useWakeLock } from "./hooks/useWakeLock";
 import type { AlertItem, ViewTab } from "./types";
 
-const TAB_ORDER: ViewTab[] = ["gpus", "strata", "sessions", "usage"];
+const TAB_ORDER: ViewTab[] = ["desk", "gpus", "strata", "system", "sessions", "usage", "hn"];
 
 const SHIFT_OFFSETS: Array<[number, number]> = [
   [0, 0],
@@ -25,8 +28,8 @@ const SHIFT_OFFSETS: Array<[number, number]> = [
 
 function initialTab(): ViewTab {
   const saved = localStorage.getItem("pd_tab");
-  if (saved === "gpus" || saved === "strata" || saved === "sessions" || saved === "usage") {
-    return saved;
+  if (saved && TAB_ORDER.includes(saved as ViewTab)) {
+    return saved as ViewTab;
   }
   return "gpus";
 }
@@ -66,12 +69,15 @@ export const App: React.FC = () => {
     snapshot,
     gpuHistory,
     strataHistory,
+    systemHistory,
     connected,
     dismissAlert,
     dismissAllAlerts,
     triggerTestAlert,
     sendSetView,
+    toggleAutoSwitch,
     refreshUsage,
+    refreshHn,
   } = useTelemetry(handleNewAlerts, handleRemoteView);
 
   useEffect(() => {
@@ -153,7 +159,7 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className={`deck-root ${amoledMode ? "amoled" : ""} ${hasUrgentAlert ? "alert-pulse" : ""}`}
+      className={`deck-root ${amoledMode ? "amoled" : ""} ${hasUrgentAlert ? "alert-pulse" : ""} ${!connected && snapshot ? "disconnected-dim" : ""}`}
       onPointerDown={unlockAudio}
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
@@ -164,6 +170,10 @@ export const App: React.FC = () => {
         onSelectTab={selectTab}
         connected={connected}
         alerts={snapshot?.alerts ?? null}
+        device={snapshot?.device ?? null}
+        themeName={snapshot?.theme?.name ?? "Emberglade"}
+        autoSwitch={snapshot?.auto_switch ?? null}
+        onToggleAutoSwitch={toggleAutoSwitch}
         runningCount={runningCount}
         attentionCount={attentionCount}
         strataBusy={strataBusy}
@@ -175,6 +185,12 @@ export const App: React.FC = () => {
         onToggleDim={() => setDimMode((d) => !d)}
         onOpenAlerts={() => setDrawerOpen(true)}
       />
+
+      {!connected && snapshot && (
+        <div className="reconnect-strip">
+          CONEXIÓN USB INTERRUMPIDA · RECONECTANDO CON EL PC…
+        </div>
+      )}
 
       <AlertBanner
         alerts={snapshot?.alerts ?? null}
@@ -189,18 +205,24 @@ export const App: React.FC = () => {
             <div className="boot-title">POCO·DECK // ENLAZANDO USB</div>
             <div className="boot-sub">Esperando telemetría desde el PC…</div>
           </div>
+        ) : tab === "desk" ? (
+          <DeskView snapshot={snapshot} onNavigate={selectTab} />
         ) : tab === "gpus" ? (
           <GpusView snapshot={snapshot} gpuHistory={gpuHistory} />
         ) : tab === "strata" ? (
           <StrataView snapshot={snapshot} strataHistory={strataHistory} />
+        ) : tab === "system" ? (
+          <SystemView snapshot={snapshot} systemHistory={systemHistory} />
         ) : tab === "sessions" ? (
           <SessionsView
             snapshot={snapshot}
             selectedId={selectedSessionId}
             onSelectId={setSelectedSessionId}
           />
-        ) : (
+        ) : tab === "usage" ? (
           <UsageView snapshot={snapshot} onRefreshUsage={refreshUsage} />
+        ) : (
+          <HackerNewsView snapshot={snapshot} onRefresh={refreshHn} />
         )}
       </main>
 

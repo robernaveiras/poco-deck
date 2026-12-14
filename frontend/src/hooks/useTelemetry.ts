@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AlertItem,
+  AutoSwitchState,
   GpuHistoryPoint,
   StrataHistoryPoint,
+  SystemHistoryPoint,
   TelemetrySnapshot,
   ThemeData,
   ViewTab,
@@ -52,13 +54,16 @@ export interface UseTelemetryResult {
   snapshot: TelemetrySnapshot | null;
   gpuHistory: Record<string, GpuHistoryPoint[]>;
   strataHistory: StrataHistoryPoint[];
+  systemHistory: SystemHistoryPoint[];
   connected: boolean;
   latencyMs: number | null;
   dismissAlert: (id: string) => void;
   dismissAllAlerts: () => void;
   triggerTestAlert: () => void;
   sendSetView: (view: ViewTab) => void;
+  toggleAutoSwitch: () => void;
   refreshUsage: () => void;
+  refreshHn: () => void;
 }
 
 export function useTelemetry(
@@ -68,10 +73,12 @@ export function useTelemetry(
   const [snapshot, setSnapshot] = useState<TelemetrySnapshot | null>(null);
   const [gpuHistory, setGpuHistory] = useState<Record<string, GpuHistoryPoint[]>>({});
   const [strataHistory, setStrataHistory] = useState<StrataHistoryPoint[]>([]);
+  const [systemHistory, setSystemHistory] = useState<SystemHistoryPoint[]>([]);
   const [connected, setConnected] = useState(false);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const lastServerViewRef = useRef<string | null>(null);
   const onNewAlertsRef = useRef(onNewAlerts);
   onNewAlertsRef.current = onNewAlerts;
   const onRemoteViewRef = useRef(onRemoteView);
@@ -84,31 +91,19 @@ export function useTelemetry(
     }
   }, []);
 
-  const dismissAlert = useCallback(
-    (id: string) => {
-      sendAction({ action: "dismiss_alert", id });
-    },
-    [sendAction],
-  );
-
-  const dismissAllAlerts = useCallback(() => {
-    sendAction({ action: "dismiss_all" });
-  }, [sendAction]);
-
-  const triggerTestAlert = useCallback(() => {
-    sendAction({ action: "test_alert" });
-  }, [sendAction]);
-
+  const dismissAlert = useCallback((id: string) => sendAction({ action: "dismiss_alert", id }), [sendAction]);
+  const dismissAllAlerts = useCallback(() => sendAction({ action: "dismiss_all" }), [sendAction]);
+  const triggerTestAlert = useCallback(() => sendAction({ action: "test_alert" }), [sendAction]);
   const sendSetView = useCallback(
     (view: ViewTab) => {
+      lastServerViewRef.current = view;
       sendAction({ action: "set_view", view });
     },
     [sendAction],
   );
-
-  const refreshUsage = useCallback(() => {
-    sendAction({ action: "refresh_usage" });
-  }, [sendAction]);
+  const toggleAutoSwitch = useCallback(() => sendAction({ action: "set_auto", enabled: null }), [sendAction]);
+  const refreshUsage = useCallback(() => sendAction({ action: "refresh_usage" }), [sendAction]);
+  const refreshHn = useCallback(() => sendAction({ action: "refresh_hn" }), [sendAction]);
 
   useEffect(() => {
     let closed = false;
@@ -126,6 +121,14 @@ export function useTelemetry(
       }
     };
 
+    const maybeSyncServerView = (view: unknown) => {
+      if (typeof view !== "string") return;
+      if (lastServerViewRef.current !== view) {
+        lastServerViewRef.current = view;
+        onRemoteViewRef.current(view as ViewTab);
+      }
+    };
+
     const connect = () => {
       if (closed) return;
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -139,7 +142,7 @@ export function useTelemetry(
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ action: "ping", ts: performance.now() }));
           }
-        }, 4000);
+        }, 5000);
       };
 
       ws.onmessage = (event) => {
@@ -156,7 +159,18 @@ export function useTelemetry(
         }
 
         if (msg.type === "set_view" && typeof msg.view === "string") {
+          lastServerViewRef.current = msg.view;
           onRemoteViewRef.current(msg.view as ViewTab);
+          if (msg.auto_switch) {
+            const autoSw = msg.auto_switch as AutoSwitchState;
+            setSnapshot((prev) => (prev ? { ...prev, current_view: msg.view as ViewTab, auto_switch: autoSw } : prev));
+          }
+          return;
+        }
+
+        if (msg.type === "auto_update" && msg.auto_switch) {
+          const autoSw = msg.auto_switch as AutoSwitchState;
+          setSnapshot((prev) => (prev ? { ...prev, auto_switch: autoSw } : prev));
           return;
         }
 
@@ -164,25 +178,22 @@ export function useTelemetry(
           const alerts = msg.alerts as TelemetrySnapshot["alerts"];
           const newAlerts = (msg.new_alerts as AlertItem[] | undefined) ?? [];
           setSnapshot((prev) => (prev ? { ...prev, alerts } : prev));
-          if (newAlerts.length > 0) {
-            onNewAlertsRef.current(newAlerts);
-          }
+          if (newAlerts.length > 0) onNewAlertsRef.current(newAlerts);
           return;
         }
 
         if (msg.type === "snapshot") {
           checkBuildId(msg.build_id);
           const snap = msg as unknown as TelemetrySnapshot & { new_alerts?: AlertItem[] };
-          if (snap.current_view) {
-            onRemoteViewRef.current(snap.current_view);
-          }
           if (snap.theme && snap.theme.generation !== appliedGen) {
             appliedGen = snap.theme.generation;
             applyThemeCss(snap.theme);
           }
+          maybeSyncServerView(snap.current_view);
           setSnapshot(snap);
           if (snap.gpu?.history) setGpuHistory(snap.gpu.history);
           if (snap.strata?.history) setStrataHistory(snap.strata.history);
+          if (snap.system?.history) setSystemHistory(snap.system.history);
           if (snap.new_alerts && snap.new_alerts.length > 0) {
             onNewAlertsRef.current(snap.new_alerts);
           }
@@ -191,19 +202,43 @@ export function useTelemetry(
 
         if (msg.type === "tick") {
           checkBuildId(msg.build_id);
-          const snap = msg as unknown as TelemetrySnapshot & {
+          const tick = msg as Partial<TelemetrySnapshot> & {
             gpu_points?: Record<string, GpuHistoryPoint>;
             strata_point?: StrataHistoryPoint | null;
+            system_point?: SystemHistoryPoint | null;
             new_alerts?: AlertItem[];
           };
-          if (snap.theme && snap.theme.generation !== appliedGen) {
-            appliedGen = snap.theme.generation;
-            applyThemeCss(snap.theme);
-          }
-          setSnapshot(snap);
 
-          if (snap.gpu_points) {
-            const pts = snap.gpu_points;
+          if (tick.theme && tick.theme.generation !== appliedGen) {
+            appliedGen = tick.theme.generation;
+            applyThemeCss(tick.theme);
+          }
+          maybeSyncServerView(tick.current_view);
+
+          // Merge diffed sections cleanly onto previous snapshot
+          setSnapshot((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              server_time: tick.server_time ?? prev.server_time,
+              current_view: tick.current_view ?? prev.current_view,
+              auto_switch: tick.auto_switch ?? prev.auto_switch,
+              gpu: tick.gpu ?? prev.gpu,
+              strata: tick.strata ?? prev.strata,
+              system: tick.system ?? prev.system,
+              theme: tick.theme ?? prev.theme,
+              device: tick.device ?? prev.device,
+              hermes: tick.hermes ?? prev.hermes,
+              antigravity: tick.antigravity ?? prev.antigravity,
+              weather: tick.weather ?? prev.weather,
+              calendar: tick.calendar ?? prev.calendar,
+              hn: tick.hn ?? prev.hn,
+              alerts: tick.alerts ?? prev.alerts,
+            };
+          });
+
+          if (tick.gpu_points) {
+            const pts = tick.gpu_points;
             setGpuHistory((prev) => {
               const next: Record<string, GpuHistoryPoint[]> = { ...prev };
               for (const [idx, pt] of Object.entries(pts)) {
@@ -214,16 +249,24 @@ export function useTelemetry(
             });
           }
 
-          if (snap.strata_point) {
-            const spt = snap.strata_point;
+          if (tick.strata_point) {
+            const spt = tick.strata_point;
             setStrataHistory((prev) => {
               const list = [...prev, spt];
               return list.length > MAX_HISTORY ? list.slice(-MAX_HISTORY) : list;
             });
           }
 
-          if (snap.new_alerts && snap.new_alerts.length > 0) {
-            onNewAlertsRef.current(snap.new_alerts);
+          if (tick.system_point) {
+            const syspt = tick.system_point;
+            setSystemHistory((prev) => {
+              const list = [...prev, syspt];
+              return list.length > MAX_HISTORY ? list.slice(-MAX_HISTORY) : list;
+            });
+          }
+
+          if (tick.new_alerts && tick.new_alerts.length > 0) {
+            onNewAlertsRef.current(tick.new_alerts);
           }
         }
       };
@@ -259,12 +302,15 @@ export function useTelemetry(
     snapshot,
     gpuHistory,
     strataHistory,
+    systemHistory,
     connected,
     latencyMs,
     dismissAlert,
     dismissAllAlerts,
     triggerTestAlert,
     sendSetView,
+    toggleAutoSwitch,
     refreshUsage,
+    refreshHn,
   };
 }

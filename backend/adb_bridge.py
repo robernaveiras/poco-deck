@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from backend.security import is_safe_phone_audio_path
+
 KNOWN_MODELS = {
     "M2012K11AG": "POCO F3",
     "M2012K11AC": "Redmi K40",
@@ -110,7 +112,7 @@ class AdbBridge:
                 if m:
                     file_path = m.group(1)
 
-        if not file_path:
+        if not file_path or not is_safe_phone_audio_path(file_path):
             return
 
         brc, data = await self._run_adb_bytes("-s", serial, "exec-out", "cat", file_path)
@@ -222,6 +224,23 @@ class AdbBridge:
             }
         )
         return self.state
+
+    async def sleep_screen(self) -> bool:
+        serial = self.state.get("serial")
+        if not serial or not self.state.get("connected"):
+            return False
+        rc, _, _ = await self._run_adb("-s", serial, "shell", "input", "keyevent", "223")
+        return rc == 0
+
+    async def wake_screen(self) -> bool:
+        serial = self.state.get("serial")
+        if not serial or not self.state.get("connected"):
+            return False
+        rc, _, _ = await self._run_adb("-s", serial, "shell", "input", "keyevent", "224")
+        # Ensure reverse tunnel is intact right after PC wake/unlock
+        target_spec = f"tcp:{self.port}"
+        await self._run_adb("-s", serial, "reverse", target_spec, target_spec)
+        return rc == 0
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
         while not stop_event.is_set():

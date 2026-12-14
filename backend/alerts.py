@@ -5,7 +5,12 @@ import uuid
 from collections import deque
 from typing import Any
 
-from backend.config import GPU_TEMP_CLEAR_C, GPU_TEMP_WARN_C
+from backend.config import (
+    GPU_TEMP_CLEAR_C,
+    GPU_TEMP_WARN_C,
+    PHONE_BATT_TEMP_CLEAR_C,
+    PHONE_BATT_TEMP_WARN_C,
+)
 
 
 class AlertEngine:
@@ -15,8 +20,10 @@ class AlertEngine:
         self._warmed_up = False
         self._prev_sessions: dict[str, str] = {}
         self._prev_gpu_hot: dict[int, bool] = {}
+        self._prev_phone_hot = False
         self._prev_strata_online: bool | None = None
         self._prev_gateway_attention = False
+        self._notified_events: set[str] = set()
         self._alerts: deque[dict[str, Any]] = deque(maxlen=max_history)
 
     def _emit(
@@ -31,7 +38,7 @@ class AlertEngine:
         alert = {
             "id": uuid.uuid4().hex[:10],
             "kind": kind,  # attention | done | warning | info
-            "source": source,  # antigravity | hermes | strata | gpu | system
+            "source": source,  # antigravity | hermes | strata | gpu | calendar | device | system
             "title": title,
             "detail": detail,
             "session_id": session_id,
@@ -53,6 +60,8 @@ class AlertEngine:
         strata_data: dict[str, Any],
         hermes_data: dict[str, Any],
         antigravity_data: dict[str, Any],
+        device_data: dict[str, Any] | None = None,
+        calendar_data: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         newly_emitted: list[dict[str, Any]] = []
 
@@ -64,6 +73,7 @@ class AlertEngine:
             status = sess["status"]
             provider = sess["provider"]
             title = sess.get("title") or sid
+            reason = sess.get("attention_reason")
             current_statuses[sid] = status
 
             if not self._warmed_up:
@@ -73,12 +83,13 @@ class AlertEngine:
             if status == "running" and prev != "running":
                 self._auto_dismiss_for_session(sid)
             elif status == "attention" and prev != "attention":
+                detail_text = f"{title} — {reason}" if reason and reason != title else title
                 newly_emitted.append(
                     self._emit(
                         kind="attention",
                         source=provider,
                         title=f"{provider.capitalize()} requiere atención",
-                        detail=title,
+                        detail=detail_text[:180],
                         session_id=sid,
                     )
                 )
@@ -88,20 +99,21 @@ class AlertEngine:
                         kind="done",
                         source=provider,
                         title=f"{provider.capitalize()} terminó tarea",
-                        detail=title,
+                        detail=title[:180],
                         session_id=sid,
                     )
                 )
 
         # Hermes gateway platform attention
-        gw_attention = bool(hermes_data.get("gateway", {}).get("needs_attention"))
+        gw = hermes_data.get("gateway", {})
+        gw_attention = bool(gw.get("needs_attention"))
         if self._warmed_up and gw_attention and not self._prev_gateway_attention:
             newly_emitted.append(
                 self._emit(
                     kind="attention",
                     source="hermes",
                     title="Hermes Gateway requiere atención",
-                    detail="Una plataforma conectada reporta alerta",
+                    detail=gw.get("attention_reason") or "Una plataforma conectada reporta alerta",
                 )
             )
         self._prev_gateway_attention = gw_attention
@@ -124,6 +136,43 @@ class AlertEngine:
                     )
             elif temp <= GPU_TEMP_CLEAR_C and was_hot:
                 self._prev_gpu_hot[idx] = False
+
+        # Poco F3 battery thermal guard (24/7 USB desk protection)
+        batt_temp = (device_data or {}).get("battery_temp_c")
+        if isinstance(batt_temp, (int, float)):
+            if batt_temp >= PHONE_BATT_TEMP_WARN_C and not self._prev_phone_hot:
+                self._prev_phone_hot = True
+                if self._warmed_up:
+                    newly_emitted.append(
+                        self._emit(
+                            kind="warning",
+                            source="device",
+                            title=f"Batería Poco F3 caliente ({batt_temp:.1f}°C)",
+                            detail="Considera activar DIM/OLED o desconectar un momento",
+                        )
+                    )
+            elif batt_temp <= PHONE_BATT_TEMP_CLEAR_C and self._prev_phone_hot:
+                self._prev_phone_hot = False
+
+        # Upcoming calendar event within 5 minutes
+        next_ev = (calendar_data or {}).get("next_event")
+        if isinstance(next_ev, dict) and not next_ev.get("all_day"):
+            ev_id = str(next_ev.get("uid") or f"{next_ev.get('title')}:{next_ev.get('start_ts')}")
+            mins_until = next_ev.get("minutes_until")
+            if isinstance(mins_until, (int, float)) and 0 <= mins_until <= 5 and ev_id not in self._notified_events:
+                self._notified_events.add(ev_id)
+                if len(self._notified_events) > 100:
+                    self._notified_events.clear()
+                    self._notified_events.add(ev_id)
+                if self._warmed_up:
+                    newly_emitted.append(
+                        self._emit(
+                            kind="info",
+                            source="calendar",
+                            title=f"Evento en {int(round(mins_until))} min",
+                            detail=str(next_ev.get("title") or "Evento de calendario")[:160],
+                        )
+                    )
 
         # Strata online/offline transition
         strata_online = bool(strata_data.get("online"))

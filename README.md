@@ -4,14 +4,19 @@ Wired USB telemetry cockpit for repurposing an Android phone (built for a landsc
 
 ## Features
 
-- **4 dedicated high-legibility screens** (swipeable on the phone or switchable from the PC):
-  - **GPUs** — Live dual NVIDIA RTX telemetry (`nvidia-smi`): core %, VRAM, temp, power draw, fan %, rolling 10-minute graphs, and per-GPU CUDA processes.
-  - **Strata** — Local LLM inference telemetry: decode & prefill `tok/s`, active/queued slots, context size, layer split, and recent requests.
-  - **Sessions** — Active & recent AI sessions across **Antigravity** and **Hermes**, with full-screen session inspector (tokens, model, project, tools, steps).
-  - **AI Usage** — Antigravity 5-hour session & 7-day weekly quota limits (with reset countdown and manual refresh button) plus daily/weekly token breakdowns for Antigravity and Hermes.
-- **Live alerts** — Detects session transitions (`running` → `attention` / completed), GPU thermal warnings, and Strata status changes. Plays the phone's own native notification sound without vibration.
-- **Live Omarchy theme sync** — Reads `~/.local/state/omarchy/current/theme/colors.toml` automatically, plus quick toggles for pure-black AMOLED, night dim, fullscreen, and periodic pixel-shift burn-in protection.
-- **Zero-Wi-Fi USB bridge** — Maintains `adb reverse tcp:7777 tcp:7777` automatically in the background.
+- **7 dedicated high-legibility screens** (swipeable on the phone, switchable via PC CLI/Hyprland hotkeys, or driven by **Auto-Switch**):
+  - **DESK** — Large desk clock, live weather (Open-Meteo, configurable city, zero API key), Google Calendar ICS agenda with next-event countdown, and clickable live status strip.
+  - **GPUS** — Dual NVIDIA RTX telemetry via direct **NVML** (0 forks/s, `nvidia-smi` fallback) with `10M / 1H / 24H` SQLite history charts and per-GPU CUDA processes.
+  - **STRATA** — Local LLM inference telemetry: decode & prefill `tok/s`, active/queued slots, context size, layer split, and `10M / 1H / 24H` history.
+  - **SYS** — Zero-fork Linux system telemetry (`/proc` + `hwmon`): CPU % & temp, RAM, network MB/s, NVMe disk usage & temps, and top processes.
+  - **IA (Sessions)** — Antigravity & Hermes sessions at full width with **exact attention reasons** and a full-screen token/detail inspector.
+  - **USO (AI Usage)** — Antigravity 5-hour session & 7-day weekly quota gauges (with reset countdown and manual refresh button) + daily/weekly token totals for Antigravity & Hermes.
+  - **HN (Hacker News)** — Top/Best/Show feeds with full-screen detail view and a strictly allowlisted **"Open on PC"** button.
+- **Automation & Care:**
+  - **Context Auto-Switch** (`AUTO` toggle in `⚙` or `poco-deck auto`): jumps to `IA` on attention, `STRATA` during local inference, `DESK` before calendar events or on idle — automatically pausing 90s on any manual interaction.
+  - **PC Lock / Suspend Sync:** automatically puts the Poco F3 screen to sleep via ADB when locking or suspending the PC, and wakes it upon return.
+  - **Native Notification Sound (Zero Vibration):** plays the phone's own configured notification sound via Web Audio without vibrating, plus Poco F3 battery thermal guard (≥39°C).
+  - **Security & Performance:** strict `Origin`/`Host` validation (CSWSH/CSRF protection), tiered collector polling, differential WebSocket updates, and persistent SQLite WAL history (`~/.local/state/poco-deck/history.db`).
 
 ## Quick Start
 
@@ -21,28 +26,19 @@ uv sync
 npm --prefix frontend install
 npm --prefix frontend run build
 
-# 2. Optional: configure Strata telemetry key (hot-reloaded without restart)
+# 2. Configure optional keys, weather city, and private Google Calendar ICS URL
 cp .env.example .env
-# Edit .env and set STRATA_TELEMETRY_KEY=... or STRATA_API_KEY=...
+# Edit .env (hot-reloaded without restart for STRATA_*, WEATHER_LOCATION, CALENDAR_ICS_URL)
 
 # 3. Start server and open on connected USB Android device
 ./scripts/start.sh --open
 ```
 
-On the phone, open `http://localhost:7777` in Chrome and use **Add to Home screen / Install app** for fullscreen landscape PWA mode with Screen Wake Lock.
-
 ## Switching Screens from the PC
-
-Link the CLI helper into `~/.local/bin`:
 
 ```bash
 ln -sf "$PWD/scripts/poco-deck" ~/.local/bin/poco-deck
-```
-
-Then switch views from any terminal or Hyprland keybinding:
-
-```bash
-poco-deck gpus | strata | sessions | usage | next | prev | refresh | status
+poco-deck desk | gpus | strata | sys | sessions | usage | hn | next | prev | auto [on|off|toggle] | refresh | status
 ```
 
 ## Running as a `systemd --user` Service

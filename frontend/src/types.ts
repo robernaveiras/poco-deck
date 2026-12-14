@@ -57,6 +57,7 @@ export interface GpuHistoryPoint {
 
 export interface GpuData {
   available: boolean;
+  backend?: string;
   error: string | null;
   gpus: GpuItem[];
   totals: {
@@ -135,6 +136,132 @@ export interface StrataData {
   history?: StrataHistoryPoint[];
 }
 
+export interface SystemHistoryPoint {
+  t: number;
+  cpu_pct: number;
+  ram_pct: number;
+  net_rx_mbs: number;
+  net_tx_mbs: number;
+}
+
+export interface SystemData {
+  available: boolean;
+  cpu: {
+    percent: number;
+    cores: number;
+    temp_c: number | null;
+    load_1m: number;
+    load_5m: number;
+    load_15m: number;
+  };
+  ram: {
+    used_gb: number;
+    total_gb: number;
+    percent: number;
+    swap_used_gb: number;
+    swap_total_gb: number;
+  };
+  net: {
+    iface: string;
+    rx_mbs: number;
+    tx_mbs: number;
+  };
+  disks: Array<{
+    mount: string;
+    label: string;
+    used_gb: number;
+    total_gb: number;
+    percent: number;
+  }>;
+  nvme_temps: Array<{ name: string; temp_c: number }>;
+  top_processes: Array<{ pid: number; name: string; ram_mb: number }>;
+  history?: SystemHistoryPoint[];
+}
+
+export interface WeatherData {
+  available: boolean;
+  location: string;
+  temp_c: number | null;
+  feels_like_c: number | null;
+  humidity_pct: number | null;
+  wind_kmh: number | null;
+  condition: string;
+  icon: string;
+  today_min_c: number | null;
+  today_max_c: number | null;
+  precip_prob_pct: number | null;
+  sunrise?: string | null;
+  sunset?: string | null;
+  uv_max?: number | null;
+  hourly: Array<{
+    hour: string;
+    temp_c: number | null;
+    precip_prob: number;
+    icon: string;
+  }>;
+  daily?: Array<{
+    day: string;
+    min_c: number | null;
+    max_c: number | null;
+    precip_prob: number;
+    icon: string;
+  }>;
+  updated_at: number | null;
+  error: string | null;
+}
+
+export interface CalendarEvent {
+  uid: string;
+  title: string;
+  location: string | null;
+  calendar?: string | null;
+  calendar_idx?: number;
+  all_day: boolean;
+  start_ts: number;
+  end_ts: number;
+  start_label: string;
+  end_label: string;
+  date: string;
+  is_today: boolean;
+  ongoing: boolean;
+  passed: boolean;
+  minutes_until: number;
+}
+
+export interface CalendarData {
+  configured: boolean;
+  available: boolean;
+  calendar_count?: number;
+  events_today: CalendarEvent[];
+  events_tomorrow: CalendarEvent[];
+  next_event: CalendarEvent | null;
+  updated_at: number | null;
+  error: string | null;
+}
+
+export interface HnStory {
+  id: number;
+  title: string;
+  url: string;
+  hn_url: string;
+  domain: string;
+  score: number;
+  comments: number;
+  by: string;
+  time: number;
+}
+
+export interface HackerNewsData {
+  available: boolean;
+  feeds: {
+    top: HnStory[];
+    best: HnStory[];
+    show: HnStory[];
+  };
+  updated_at: number | null;
+  error: string | null;
+}
+
 export interface TokenBreakdown {
   input: number;
   output: number;
@@ -151,6 +278,7 @@ export interface AiSession {
   title: string;
   preview?: string | null;
   status: "attention" | "running" | "idle" | "completed";
+  attention_reason?: string | null;
   phase: string | null;
   tool: string | null;
   source: string;
@@ -200,6 +328,7 @@ export interface HermesData {
     active_agents: number;
     active_work: unknown;
     needs_attention: boolean;
+    attention_reason?: string | null;
     platforms: Record<string, { state: string | null; needs_attention: boolean; error_message: string | null }>;
   };
   sessions: AiSession[];
@@ -247,7 +376,7 @@ export interface AntigravityData {
 export interface AlertItem {
   id: string;
   kind: "attention" | "done" | "warning" | "info";
-  source: "antigravity" | "hermes" | "strata" | "gpu" | "system";
+  source: "antigravity" | "hermes" | "strata" | "gpu" | "calendar" | "device" | "system";
   title: string;
   detail: string;
   session_id: string | null;
@@ -261,16 +390,28 @@ export interface AlertsState {
   recent: AlertItem[];
 }
 
+export interface AutoSwitchState {
+  enabled: boolean;
+  paused_s: number;
+  reason: string | null;
+}
+
 export interface TelemetrySnapshot {
   current_view?: ViewTab;
+  auto_switch?: AutoSwitchState;
   server_time: number;
   theme: ThemeData;
   device: DeviceInfo;
   gpu: GpuData;
   strata: StrataData;
+  system: SystemData;
   hermes: HermesData;
   antigravity: AntigravityData;
+  weather: WeatherData;
+  calendar: CalendarData;
+  hn: HackerNewsData;
   alerts: AlertsState;
 }
 
-export type ViewTab = "gpus" | "strata" | "sessions" | "usage";
+export type ViewTab = "desk" | "gpus" | "strata" | "system" | "sessions" | "usage" | "hn";
+export type HistoryWindow = "10m" | "1h" | "24h";

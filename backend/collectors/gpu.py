@@ -10,6 +10,11 @@ from typing import Any
 
 from backend.config import HISTORY_LEN
 
+try:
+    import pynvml  # type: ignore[import-untyped]
+except Exception:  # pragma: no cover
+    pynvml = None
+
 GPU_QUERY_FIELDS = (
     "index",
     "uuid",
@@ -148,7 +153,7 @@ def parse_apps_csv(text: str) -> dict[str, list[dict[str, Any]]]:
         by_uuid.setdefault(uuid, []).append(
             {
                 "pid": pid,
-                "name": Path(raw_name).name or raw_name,
+                "name": Path(raw_name.split()[0]).name if raw_name.split() else raw_name,
                 "label": _friendly_process_label(pid, raw_name),
                 "used_mb": used_mb,
             }
@@ -159,11 +164,155 @@ def parse_apps_csv(text: str) -> dict[str, list[dict[str, Any]]]:
 
 
 class GpuCollector:
-    """Polls dual NVIDIA RTX cards via nvidia-smi and keeps a rolling history."""
+    """Polls dual NVIDIA RTX cards via direct NVML (0 forks) with nvidia-smi fallback."""
 
     def __init__(self, history_len: int = HISTORY_LEN) -> None:
         self.history_len = history_len
         self._history: dict[int, deque[dict[str, Any]]] = {}
+        self._nvml_ready = False
+        self._init_nvml()
+
+    def _init_nvml(self) -> None:
+        if pynvml is None:
+            return
+        try:
+            pynvml.nvmlInit()
+            self._nvml_ready = True
+        except Exception:
+            self._nvml_ready = False
+
+    def close(self) -> None:
+        if self._nvml_ready and pynvml is not None:
+            try:
+                pynvml.nvmlShutdown()
+            except Exception:
+                pass
+            self._nvml_ready = False
+
+    def _collect_nvml_sync(self) -> list[dict[str, Any]] | None:
+        if not self._nvml_ready or pynvml is None:
+            return None
+        try:
+            count = pynvml.nvmlDeviceGetCount()
+            gpus: list[dict[str, Any]] = []
+            for idx in range(count):
+                handle = pynvml.nvmlDeviceGetHandleByIndex(idx)
+                name_raw = pynvml.nvmlDeviceGetName(handle)
+                full_name = name_raw.decode("utf-8", errors="replace") if isinstance(name_raw, bytes) else str(name_raw)
+                uuid_raw = pynvml.nvmlDeviceGetUUID(handle)
+                uuid = uuid_raw.decode("utf-8", errors="replace") if isinstance(uuid_raw, bytes) else str(uuid_raw)
+
+                try:
+                    util = pynvml.nvmlDeviceGetUtilizationRates(handle)
+                    util_gpu, util_mem = int(util.gpu), int(util.memory)
+                except Exception:
+                    util_gpu, util_mem = 0, 0
+
+                mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+                mem_used = mem.used / (1024 * 1024)
+                mem_total = mem.total / (1024 * 1024)
+                mem_pct = round((mem_used / mem_total) * 100.0, 1) if mem_total > 0 else 0.0
+
+                try:
+                    temp_c = float(pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU))
+                except Exception:
+                    temp_c = 0.0
+
+                try:
+                    power_w: float | None = round(pynvml.nvmlDeviceGetPowerUsage(handle) / 1000.0, 1)
+                except Exception:
+                    power_w = None
+
+                try:
+                    power_limit: float | None = round(pynvml.nvmlDeviceGetEnforcedPowerLimit(handle) / 1000.0, 1)
+                except Exception:
+                    power_limit = None
+
+                power_pct = (
+                    round((power_w / power_limit) * 100.0, 1)
+                    if power_w is not None and power_limit and power_limit > 0
+                    else 0.0
+                )
+
+                try:
+                    fan_pct: int | None = int(pynvml.nvmlDeviceGetFanSpeed(handle))
+                except Exception:
+                    fan_pct = None
+
+                try:
+                    clock_gr: int | None = int(pynvml.nvmlDeviceGetClockInfo(handle, pynvml.NVML_CLOCK_GRAPHICS))
+                except Exception:
+                    clock_gr = None
+
+                try:
+                    clock_mem: int | None = int(pynvml.nvmlDeviceGetClockInfo(handle, pynvml.NVML_CLOCK_MEM))
+                except Exception:
+                    clock_mem = None
+
+                try:
+                    pstate = f"P{int(pynvml.nvmlDeviceGetPerformanceState(handle))}"
+                except Exception:
+                    pstate = "P?"
+
+                procs: list[dict[str, Any]] = []
+                seen_pids: set[int] = set()
+                for getter in ("nvmlDeviceGetComputeRunningProcesses", "nvmlDeviceGetGraphicsRunningProcesses"):
+                    fn = getattr(pynvml, getter, None)
+                    if fn is None:
+                        continue
+                    try:
+                        for p in fn(handle):
+                            pid = int(p.pid)
+                            if pid in seen_pids:
+                                continue
+                            seen_pids.add(pid)
+                            used_raw = getattr(p, "usedGpuMemory", 0) or 0
+                            used_mb = int(round(used_raw / (1024 * 1024))) if used_raw > 0 else 0
+                            if used_mb <= 0:
+                                continue
+                            try:
+                                pname_raw = pynvml.nvmlSystemGetProcessName(pid)
+                                raw_name = pname_raw.decode("utf-8", errors="replace") if isinstance(pname_raw, bytes) else str(pname_raw)
+                            except Exception:
+                                raw_name = f"pid-{pid}"
+                            procs.append(
+                                {
+                                    "pid": pid,
+                                    "name": Path(raw_name.split()[0]).name if raw_name.split() else raw_name,
+                                    "label": _friendly_process_label(pid, raw_name),
+                                    "used_mb": used_mb,
+                                }
+                            )
+                    except Exception:
+                        continue
+                procs.sort(key=lambda x: x["used_mb"], reverse=True)
+
+                gpus.append(
+                    {
+                        "index": idx,
+                        "uuid": uuid,
+                        "name": full_name,
+                        "short_name": _short_gpu_name(full_name),
+                        "util_gpu": util_gpu,
+                        "util_mem": util_mem,
+                        "mem_used_mb": round(mem_used),
+                        "mem_total_mb": round(mem_total),
+                        "mem_pct": mem_pct,
+                        "temp_c": round(temp_c, 1),
+                        "power_w": power_w,
+                        "power_limit_w": power_limit,
+                        "power_pct": power_pct,
+                        "fan_pct": fan_pct,
+                        "clock_gr_mhz": clock_gr,
+                        "clock_mem_mhz": clock_mem,
+                        "pstate": pstate,
+                        "processes": procs,
+                    }
+                )
+            return gpus
+        except Exception:
+            self._nvml_ready = False
+            return None
 
     async def _run_nvidia_smi(self, query_flag: str, fields: tuple[str, ...]) -> str:
         proc = await asyncio.create_subprocess_exec(
@@ -184,32 +333,39 @@ class GpuCollector:
 
     async def collect(self) -> dict[str, Any]:
         now = round(time.time(), 1)
-        try:
-            gpu_csv, apps_csv = await asyncio.gather(
-                self._run_nvidia_smi("query-gpu", GPU_QUERY_FIELDS),
-                self._run_nvidia_smi("query-compute-apps", APPS_QUERY_FIELDS),
-            )
-        except FileNotFoundError:
-            return {
-                "available": False,
-                "error": "nvidia-smi not found",
-                "gpus": [],
-                "totals": {
-                    "mem_used_mb": 0,
-                    "mem_total_mb": 0,
-                    "mem_pct": 0.0,
-                    "power_w": 0.0,
-                    "power_limit_w": 0.0,
-                    "max_temp_c": 0.0,
-                },
-                "history": {},
-            }
+        gpus = await asyncio.to_thread(self._collect_nvml_sync)
+        backend_kind = "nvml"
 
-        gpus = parse_gpu_csv(gpu_csv)
-        apps_by_uuid = parse_apps_csv(apps_csv)
+        if gpus is None:
+            backend_kind = "nvidia-smi"
+            try:
+                gpu_csv, apps_csv = await asyncio.gather(
+                    self._run_nvidia_smi("query-gpu", GPU_QUERY_FIELDS),
+                    self._run_nvidia_smi("query-compute-apps", APPS_QUERY_FIELDS),
+                )
+            except FileNotFoundError:
+                return {
+                    "available": False,
+                    "backend": "none",
+                    "error": "nvidia-smi not found",
+                    "gpus": [],
+                    "totals": {
+                        "mem_used_mb": 0,
+                        "mem_total_mb": 0,
+                        "mem_pct": 0.0,
+                        "power_w": 0.0,
+                        "power_limit_w": 0.0,
+                        "max_temp_c": 0.0,
+                    },
+                    "history": {},
+                }
+
+            gpus = parse_gpu_csv(gpu_csv)
+            apps_by_uuid = parse_apps_csv(apps_csv)
+            for gpu in gpus:
+                gpu["processes"] = apps_by_uuid.get(gpu["uuid"], [])
 
         for gpu in gpus:
-            gpu["processes"] = apps_by_uuid.get(gpu["uuid"], [])
             hist = self._history.setdefault(gpu["index"], deque(maxlen=self.history_len))
             hist.append(
                 {
@@ -230,6 +386,7 @@ class GpuCollector:
 
         return {
             "available": bool(gpus),
+            "backend": backend_kind,
             "error": None if gpus else "No NVIDIA GPUs detected",
             "gpus": gpus,
             "totals": {

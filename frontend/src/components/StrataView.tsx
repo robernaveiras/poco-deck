@@ -1,5 +1,6 @@
-import React from "react";
-import type { StrataHistoryPoint, TelemetrySnapshot } from "../types";
+import React, { useState } from "react";
+import { useHistoryWindow } from "../hooks/useHistoryWindow";
+import type { HistoryWindow, StrataHistoryPoint, TelemetrySnapshot } from "../types";
 import { fmtTokens } from "../utils";
 import { Sparkline } from "./Sparkline";
 
@@ -9,8 +10,12 @@ interface StrataViewProps {
 }
 
 export const StrataView: React.FC<StrataViewProps> = ({ snapshot, strataHistory }) => {
+  const [windowKey, setWindowKey] = useState<HistoryWindow>("10m");
+  const persistent = useHistoryWindow(windowKey);
+
   const strata = snapshot.strata;
-  const tokSeries = strataHistory.slice(-180).map((p) => p.tok_s);
+  const pts = windowKey === "10m" ? strataHistory.slice(-180) : (persistent?.strata ?? []);
+  const tokSeries = pts.map((p) => p.tok_s);
   const maxTok = Math.max(...tokSeries, 40);
   const activeSlots = strata.work.slots.filter((s) => s.state && s.state !== "idle");
   const busy = strata.work.active > 0;
@@ -84,8 +89,19 @@ export const StrataView: React.FC<StrataViewProps> = ({ snapshot, strataHistory 
         {/* Right: Big live tok/s chart + slots / recent requests */}
         <section className="panel strata-activity-card">
           <div className="card-label-row">
-            <span>HISTORIAL TOK/S (LIVE)</span>
-            <span>IN {fmtTokens(strata.totals.prompt_tokens)} · Q:{strata.work.queued}</span>
+            <span>HISTORIAL TOK/S ({windowKey.toUpperCase()})</span>
+            <div className="pill-group">
+              {(["10m", "1h", "24h"] as HistoryWindow[]).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  className={`pill-btn ${windowKey === w ? "active" : ""}`}
+                  onClick={() => setWindowKey(w)}
+                >
+                  {w.toUpperCase()}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="gpu-chart-wrap">

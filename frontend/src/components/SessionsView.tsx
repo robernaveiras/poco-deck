@@ -64,6 +64,12 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
         <section className="panel session-detail-full">
           <div className="session-detail-title">{selected.title}</div>
 
+          {selected.attention_reason && (
+            <div className="attention-reason-box">
+              <strong>MOTIVO DE ATENCIÓN:</strong> {selected.attention_reason}
+            </div>
+          )}
+
           <div className="detail-meta-grid">
             <div className="kpi-tile">
               <span className="kpi-label">MODELO</span>
@@ -195,10 +201,14 @@ export const SessionsView: React.FC<SessionsViewProps> = ({
                 </span>
                 <div className="session-card-text">
                   <span className="session-card-title">{sess.title}</span>
-                  <span className="session-card-sub">
-                    {sess.model ?? sess.source}
-                    {sess.project ? ` · ${sess.project}` : ""}
-                  </span>
+                  {sess.attention_reason ? (
+                    <span className="session-card-reason">▸ {sess.attention_reason}</span>
+                  ) : (
+                    <span className="session-card-sub">
+                      {sess.model ?? sess.source}
+                      {sess.project ? ` · ${sess.project}` : ""}
+                    </span>
+                  )}
                 </div>
               </div>
 
