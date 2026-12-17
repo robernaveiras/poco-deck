@@ -8,6 +8,17 @@ from backend.adb_bridge import AdbBridge
 from backend.config import LOCK_SYNC_ENABLED
 
 
+def parse_prepare_for_sleep_line(line: str) -> bool | None:
+    """Parse `gdbus monitor` output for org.freedesktop.login1.Manager.PrepareForSleep."""
+    if "PrepareForSleep" not in line:
+        return None
+    if "(true," in line or "(true)" in line:
+        return True
+    if "(false," in line or "(false)" in line:
+        return False
+    return None
+
+
 class LockSyncWatcher:
     """Syncs Poco F3 screen sleep/wake with PC lock screen and suspend/resume."""
 
@@ -75,11 +86,13 @@ class LockSyncWatcher:
         while not stop_event.is_set():
             try:
                 proc = await asyncio.create_subprocess_exec(
-                    "busctl",
-                    "--system",
+                    "gdbus",
                     "monitor",
-                    "--match",
-                    "type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'",
+                    "--system",
+                    "--dest",
+                    "org.freedesktop.login1",
+                    "--object-path",
+                    "/org/freedesktop/login1",
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
@@ -93,10 +106,11 @@ class LockSyncWatcher:
                     if not line_bytes:
                         break
                     line = line_bytes.decode("utf-8", errors="replace").strip()
-                    if "boolean true" in line:
+                    sleeping = parse_prepare_for_sleep_line(line)
+                    if sleeping is True:
                         self.pc_sleeping = True
                         await self._apply_state()
-                    elif "boolean false" in line:
+                    elif sleeping is False:
                         self.pc_sleeping = False
                         await asyncio.sleep(1.0)  # Let USB bus re-enumerate after resume
                         await self.adb.poll_once()
@@ -104,6 +118,7 @@ class LockSyncWatcher:
             finally:
                 if proc.returncode is None:
                     proc.kill()
+                    await proc.wait()
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=5.0)
             except TimeoutError:

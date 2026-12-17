@@ -138,10 +138,10 @@ export const App: React.FC = () => {
     if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
 
     const idx = TAB_ORDER.indexOf(tab);
-    if (dx < 0 && idx < TAB_ORDER.length - 1) {
-      selectTab(TAB_ORDER[idx + 1]);
-    } else if (dx > 0 && idx > 0) {
-      selectTab(TAB_ORDER[idx - 1]);
+    if (dx < 0) {
+      selectTab(TAB_ORDER[(idx + 1) % TAB_ORDER.length]);
+    } else {
+      selectTab(TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length]);
     }
   };
 

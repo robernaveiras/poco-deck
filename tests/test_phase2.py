@@ -12,6 +12,7 @@ from backend.collectors.hackernews import HackerNewsCollector
 from backend.collectors.system import SystemCollector
 from backend.collectors.weather import decode_wmo
 from backend.history import HistoryStore
+from backend.lock_sync import parse_prepare_for_sleep_line
 from backend.security import is_allowed_host, is_allowed_origin, is_safe_phone_audio_path
 
 
@@ -166,3 +167,10 @@ def test_alerts_include_reason_phone_temp_and_calendar() -> None:
     assert ("calendar", "info") in kinds
     ag_alert = next(a for a in emitted if a["source"] == "antigravity")
     assert "Permiso comando: git push" in ag_alert["detail"]
+
+
+def test_parse_prepare_for_sleep_line() -> None:
+    assert parse_prepare_for_sleep_line("/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)") is True
+    assert parse_prepare_for_sleep_line("/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (false,)") is False
+    assert parse_prepare_for_sleep_line("/org/freedesktop/login1: org.freedesktop.DBus.Properties.PropertiesChanged (true,)") is None
+    assert parse_prepare_for_sleep_line("Monitoring signals on object /org/freedesktop/login1 owned by org.freedesktop.login1") is None
