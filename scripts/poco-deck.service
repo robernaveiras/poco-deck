@@ -6,6 +6,7 @@ After=network.target
 Type=simple
 WorkingDirectory=%h/Projects/poco-deck
 Environment=POCO_DECK_PORT=7777
+Environment=ADB_MDNS=0
 Environment=PATH=%h/.local/bin:/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=-%h/Projects/poco-deck/.env
 ExecStart=/usr/bin/uv run uvicorn backend.main:app --host 127.0.0.1 --port 7777
